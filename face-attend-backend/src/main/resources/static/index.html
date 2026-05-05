@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Liveness Attendance System</title>
+    <style>
+        body {
+            margin: 0;
+            height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            background: #F8F8F8;
+            font-family: Arial, sans-serif;
+        }
+
+        .container {
+            text-align: center;
+        }
+
+        h2 {
+            margin-bottom: 20px;
+        }
+
+        video {
+            width: 500px;
+            border-radius: 12px;
+            border: 3px solid #1E293B;
+            display: none;
+        }
+
+        button {
+            padding: 12px 25px;
+            background: #1E293B;
+            color: white;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            font-weight: bold;
+            font-size: 16px;
+            margin: 10px;
+        }
+
+        button:disabled {
+            background: #ccc;
+            cursor: not-allowed;
+        }
+
+        #status {
+            margin-top: 15px;
+            font-size: 18px;
+            font-weight: bold;
+            white-space: pre-line;
+            min-height: 60px;
+        }
+    </style>
+</head>
+
+<body>
+
+<div class="container">
+
+    <h2>Liveness Attendance System</h2>
+
+    <button id="startBtn">Start Camera</button>
+    <button id="checkoutBtn" disabled style="display:none;">Check Out</button>
+
+    <br><br>
+
+    <video id="video" autoplay></video>
+
+    <p id="status">Click Start Camera to begin.</p>
+
+</div>
+
+<script>
+const video = document.getElementById("video");
+const statusText = document.getElementById("status");
+const startBtn = document.getElementById("startBtn");
+const checkoutBtn = document.getElementById("checkoutBtn");
+
+let mode = "checkin";
+let livenessInterval = null;
+
+const CHECKOUT_DELAY = 15000;
+
+// ---------------------------
+// START CAMERA
+// ---------------------------
+startBtn.addEventListener("click", async () => {
+
+    try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+
+        video.srcObject = stream;
+        video.style.display = "block";
+
+        statusText.innerText = "Camera started ✅ Follow instructions.";
+
+        startBtn.disabled = true;
+
+        startLivenessDetection();
+
+    } catch (error) {
+        statusText.innerText = "Camera permission denied ❌";
+    }
+});
+
+// ---------------------------
+// LIVENESS DETECTION
+// ---------------------------
+function startLivenessDetection() {
+
+    if (livenessInterval) {
+        clearInterval(livenessInterval);
+    }
+
+    livenessInterval = setInterval(async () => {
+
+        if (video.readyState !== 4) return;
+
+        const canvas = document.createElement("canvas");
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(video, 0, 0);
+
+        const imageData = canvas.toDataURL("image/jpeg");
+
+        try {
+
+            const response = await fetch("/api/attendance/1", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ image: imageData })
+            });
+
+            const data = await response.json();
+
+            // Show liveness steps
+            if (data.step) {
+                statusText.innerText = data.step;
+            }
+
+            // ---------------------------
+            // CHECK-IN SUCCESS
+            // ---------------------------
+            if (data.liveness && data.message && mode === "checkin") {
+
+                clearInterval(livenessInterval);
+
+                statusText.innerText = data.message;
+
+                checkoutBtn.style.display = "inline-block";
+                checkoutBtn.disabled = true;
+
+                setTimeout(() => {
+                    checkoutBtn.disabled = false;
+                    statusText.innerText += "\n\nYou can now Check Out.";
+                }, CHECKOUT_DELAY);
+            }
+
+            // ---------------------------
+            // CHECK-OUT SUCCESS
+            // ---------------------------
+            if (data.liveness && data.message && mode === "checkout") {
+
+                clearInterval(livenessInterval);
+
+                statusText.innerText = data.message;
+
+                checkoutBtn.disabled = true;
+
+                stopCamera();
+            }
+
+        } catch (error) {
+            console.error(error);
+            statusText.innerText = "Server Error ❌";
+        }
+
+    }, 1000);
+}
+
+// ---------------------------
+// CHECK OUT BUTTON CLICK
+// ---------------------------
+checkoutBtn.addEventListener("click", () => {
+
+    mode = "checkout";
+    checkoutBtn.disabled = true;
+
+    statusText.innerText = "Perform Liveness Again for Check-Out.";
+
+    startLivenessDetection();
+});
+
+// ---------------------------
+// STOP CAMERA
+// ---------------------------
+function stopCamera() {
+
+    const stream = video.srcObject;
+
+    if (stream) {
+        const tracks = stream.getTracks();
+        tracks.forEach(track => track.stop());
+    }
+
+    video.style.display = "none";
+}
+</script>
+
+</body>
+</html>
